@@ -16,6 +16,7 @@ export interface User {
   role: UserRole
   active: boolean
   mustChangePassword?: boolean
+  superAdmin?: boolean
   passwordHash: string   // hex: salt:iterations:hash
   createdAt: string
   lastLoginAt?: string
@@ -26,9 +27,13 @@ const USERS_FILE = path.join(DATA_DIR, 'users.json')
 
 function readUsers(): User[] {
   try {
-    if (!fs.existsSync(USERS_FILE)) return []
-    return JSON.parse(fs.readFileSync(USERS_FILE, 'utf8'))
-  } catch { return [] }
+    const users: unknown = JSON.parse(fs.readFileSync(USERS_FILE, 'utf8'))
+    if (!Array.isArray(users)) throw new Error('Invalid user store')
+    return users
+  } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') return []
+    throw error
+  }
 }
 
 function writeUsers(users: User[]): void {
@@ -66,6 +71,7 @@ export function ensureAdminExists(): void {
     role:         'admin',
     active:       true,
     mustChangePassword: true,
+    superAdmin:   true,
     passwordHash: hashPassword(adminPassword),
     createdAt:    new Date().toISOString(),
   }
@@ -85,6 +91,15 @@ export function findUserByEmail(email: string): User | null {
 
 export function findUserById(id: string): User | null {
   return readUsers().find(u => u.id === id) ?? null
+}
+
+export function isSuperAdmin(user: User | null | undefined): boolean {
+  return Boolean(user && user.superAdmin === true && user.role === 'admin' && user.active !== false)
+}
+
+export function findSuperAdmin(): User | null {
+  const designated = readUsers().filter(user => user.superAdmin === true)
+  return designated.length === 1 && isSuperAdmin(designated[0]) ? designated[0] : null
 }
 
 export function createUser(data: { email: string; name: string; role: UserRole; password: string }): Omit<User, 'passwordHash'> {
@@ -111,6 +126,9 @@ export function updateUser(id: string, data: Partial<{ name: string; role: UserR
   const idx = users.findIndex(u => u.id === id)
   if (idx === -1) return null
   const user = users[idx]
+  if (user.superAdmin === true && (data.role !== undefined && data.role !== 'admin' || data.active === false)) {
+    throw new Error('The super-admin must remain an active admin')
+  }
   const removesActiveAdmin = user.role === 'admin' && user.active !== false &&
     (data.role !== undefined && data.role !== 'admin' || data.active === false)
   if (removesActiveAdmin && users.filter(candidate => candidate.role === 'admin' && candidate.active !== false).length === 1) {
@@ -130,6 +148,7 @@ export function updateUser(id: string, data: Partial<{ name: string; role: UserR
 
 export function deleteUser(id: string): boolean {
   const users = readUsers()
+  if (users.some(u => u.id === id && u.superAdmin === true)) throw new Error('The super-admin cannot be deleted')
   const filtered = users.filter(u => u.id !== id)
   if (filtered.length === users.length) return false
   // Prevent deleting last admin

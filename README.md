@@ -370,7 +370,7 @@ Cloud credentials (AWS secret keys, GCP service account JSON, Azure client secre
 
 ```bash
 npm run build
-pm2 start npm --name vyncost -- start -- -p 3020
+pm2 start npm --name vyncost -- start   # port comes from the "start" script
 pm2 save
 pm2 startup   # auto-start on reboot
 ```
@@ -406,6 +406,129 @@ EXPOSE 3020
 ENV PORT=3020
 CMD ["npm", "start"]
 ```
+
+---
+
+## Version and Release Updates
+
+**Settings → About** (tab) shows the installed version (tag, commit, commit date, and whether it came from a release package or a Git checkout). It compares that version with the latest published GitHub release and lists the files that release adds, changes or deletes. If the check fails, cannot compare versions, or finds no release, the page says so instead of reporting "up to date". Any admin can view this information.
+
+Installation is **opt-in and disabled by default**. When enabled, it is a separate, explicitly approved step for each release.
+
+### Publishing a release
+
+1. Publish a GitHub release from a tag. The release notes must contain this exact line, and only when the publisher has confirmed the release is compatible with existing client data (`data/`, users, settings, accounts, credentials):
+
+   ```text
+   VYNCOST_DATA_COMPATIBLE: true
+   ```
+
+2. The `Package release source` workflow (`.github/workflows/release-package.yml`) attaches three files to the release:
+   - `vyncost-source.tar.gz`: the tagged source plus `release-version.json`, which records the tag, commit, commit date and per-file SHA-256 values.
+   - `vyncost-manifest.json`: the same metadata as a separate file.
+   - `vyncost-sha256.txt`: checksums for the two files above.
+
+   To package a release manually: `VYNCOST_RELEASE_TAG=v1.2.3 VYNCOST_RELEASE_BODY="$(cat notes.md)" node scripts/package-release.mjs . ./out`
+
+Releases published without these assets or without the marker line are shown as requiring separate maintenance and cannot be installed from the app. The marker is read when the release is packaged and again when it is installed.
+
+### Installing without Git (first install and bootstrap)
+
+```bash
+mkdir vyncost && tar -xzf vyncost-source.tar.gz -C vyncost && cd vyncost
+npm ci && npm run build
+pm2 start npm --name vyncost -- start   # the app must be started with exactly "npm start"
+```
+
+The port comes from the `start` script (`next start -p 3020`). Do not pass extra arguments in the PM2 command; the updater checks that the PM2 process matches this installation.
+
+An existing installation that was not installed from a release package (for example a Git checkout or a zip copy) can still check for updates, but it cannot install them from the app. To enable in-app installs, reinstall it once from a release package as shown above. Keep `data/` and `.env.local`.
+
+### Super-admin designation
+
+The super-admin is one designated active admin, not a separate role. Only this account can verify and approve updates, and it must have changed its initial password. The bootstrap admin is designated automatically only on a fresh installation. The Team page shows the **Super Admin** badge; the account cannot be deleted, deactivated or demoted, and another admin cannot reset its password.
+
+Existing installations are not assigned a super-admin automatically. A server operator can designate one existing active admin. First ensure no update is running or awaiting recovery, stop all VynCost application and update-worker processes, and back up `data/users.json`. Then run this from the application directory as the application user:
+
+```bash
+node scripts/designate-super-admin.mjs <admin-email> --confirm-app-stopped
+```
+
+The confirmation acknowledges that all application processes are stopped; the command does not check this itself. It refuses to create or promote an account, or to replace an existing designation. The designation is recorded in the audit log. If audit recording fails after the designation is saved, the command reports the partial failure.
+
+### Enabling installation
+
+Installation is disabled by default. To enable it, configure the following in `.env.local` and restart the app. The former `VYNCOST_UPDATE_ADMINS` setting no longer grants approval access; designate a super-admin instead.
+
+| Variable | Description |
+|---|---|
+| `VYNCOST_UPDATES_ENABLED` | Must be `true` to allow installation. Defaults to disabled. |
+| `VYNCOST_UPDATE_REPO` | GitHub repository to check. Defaults to `vynops/VynCost`. |
+| `VYNCOST_UPDATE_PORT` | Overrides the local port used for health checks. Defaults to the `start` script's `-p` value, then `PORT`, then 3000. |
+
+Installation also requires all of the following: Linux, a production build, a release-package install whose `release-version.json` matches the running build, and the app running under PM2. If any requirement is not met, the page lists it.
+
+### What happens when an update is installed
+
+1. **Baseline check.** The installed `release-version.json` must exactly match the manifest published for the installed tag.
+2. **Verify (read-only).** The approver clicks *Verify update*. The app downloads and checksum-verifies the package, checks policy, and compares every affected local file with the installed manifest. It does not change anything. Verification fails if:
+   - a file was modified or added locally (it is listed as a conflict);
+   - a protected path changes: `data/`, `.env*`, `.next`, `node_modules`, `.git`, keys or certificates, `.jsonl` files, or the `users`, `accounts`, `settings` or `copilot-usage` JSON files;
+   - `package.json`, lock files, `.npmrc` or `.nvmrc` change, or migrations are included;
+   - the data-compatibility marker is missing;
+   - the release is not the latest published release or is not newer than the installed version.
+3. **Approve.** The approver ticks the approval box and re-enters their password. Approval is accepted only with a verification of the same release, by the same approver, that is less than 15 minutes old. Verifications, approvals and update outcomes are recorded in the [audit log](#audit-log).
+4. **Worker.** A separate PM2 process (`vyncost-update-<id>`) takes a lock and records its progress in `data/.vyncost-updater/status.json`, which the page polls. The worker then:
+   - checks the release, the files and the running app again;
+   - stops the app and backs up `.next` and every affected file;
+   - writes only the changed application files (atomically, keeping their modes and owners);
+   - runs `npm run build`, restarts the app through PM2, and checks that the new build answers on its own health endpoint.
+5. **Failure.** If the update fails, the worker restores the backed-up files and the previous build, restarts the app and checks its health. The result is shown as *rolled back*. If a file changed during the update, or restoring cannot be done safely, the worker changes nothing further. The result is shown as *manual recovery required*, and installation stays locked.
+
+Client data, `.env.local`, secrets and `node_modules` are never written.
+
+### Manual recovery
+
+```bash
+cd /path/to/vyncost
+node scripts/update-recover.js                          # show status and the active job (read-only)
+# Review the files listed in the status message first, then:
+pm2 stop vyncost
+node scripts/update-recover.js --restore --confirm-app-stopped
+pm2 start vyncost
+```
+
+The recovery script will not overwrite a file that differs from both its backed-up version and the updated version. Resolve such files by hand first. Backups are kept in `data/.vyncost-updater/backup-<id>/`.
+
+### Testing
+
+- `npm run test:updater` runs unit tests for policy, manifests, the tar reader, conflicts, apply and rollback, the runner, and the update check.
+- `npm run test:super-admin` tests designation, account protection and update authorization.
+- `VYNCOST_TEST_PM2=/path/to/isolated/pm2 node scripts/test-update-integration.cjs` (Linux) runs the integration test in a temporary directory, using its own PM2 daemon and a random port:
+  - It builds real release packages from a fixture Git repository and installs v1 without Git.
+  - It then checks a conflict, the missing-marker and dependency blocks, a successful update, a failed build that rolls back, and a change made during the update that requires manual recovery.
+  - The `Update integration` workflow runs this test.
+
+### Limitations
+
+- Releases that change dependencies, migrations or protected paths, or that lack the compatibility marker, must be installed through a separate maintenance procedure. The same applies to releases with more than 300 changed files or more than 100 MB of changes.
+- Only the latest published release can be installed. Downgrades, and installing over a diverged installation, are not supported.
+- The app is unavailable while it builds and restarts, which can take several minutes.
+- Only the PM2 fork-mode `npm start` setup on Linux is supported. Docker images should be rebuilt instead of updated in place.
+- `.next` and the update state directory must be on the same filesystem as the installation.
+
+### Audit Log
+
+Admins can view the audit log under **Settings → Audit Log**, or fetch it from `GET /api/audit?limit=500`. It records:
+
+- Sign-ins, including failed attempts, plus sign-outs and password changes.
+- Users being created, updated (changed field names, role and active-state changes) or deleted.
+- Server-operator super-admin designations.
+- Cloud accounts being added, edited (changed field names only) or deleted.
+- Settings saves (changed key names only).
+- Update verifications, approvals and outcomes (completed, rolled back, failed, or manual recovery required).
+
+Each event records the time, the user, the target, success or failure, and the client IP taken from `X-Forwarded-For`. Secrets, passwords and setting values are never written. Events are appended to `data/audit.jsonl`, and the file is rotated to `data/audit.1.jsonl` once it passes 5 MB. Both files are client data and are never replaced by updates. If writing an event fails, the error is logged and the action still goes ahead.
 
 ---
 

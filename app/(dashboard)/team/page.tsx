@@ -6,7 +6,7 @@ import { Plus, Trash2, Pencil, X, Check, Shield, Eye, EyeOff, Edit3, Crown, Load
 const fetcher = (url: string) => fetch(url).then(r => r.json())
 
 type Role = 'admin' | 'editor' | 'viewer'
-interface User { id: string; email: string; name: string; role: Role; active?: boolean; createdAt: string; lastLoginAt?: string }
+interface User { id: string; email: string; name: string; role: Role; active?: boolean; superAdmin?: boolean; createdAt: string; lastLoginAt?: string }
 
 const ROLE_META: Record<Role, { label: string; icon: React.ComponentType<{ size?: number; className?: string }>; color: string; desc: string }> = {
   admin:  { label: 'Admin',  icon: Crown,  color: 'bg-orange-500/10 text-orange-400 border-orange-500/20', desc: 'Full access — accounts, settings, users' },
@@ -351,6 +351,7 @@ export default function TeamPage() {
                         <div className="font-medium text-white flex items-center gap-1.5">
                           {u.name}
                           {u.id === me?.id && <span className="text-[9px] font-bold text-orange-400 bg-orange-500/10 px-1 py-0.5 rounded">You</span>}
+                          {u.superAdmin && <span className="text-[9px] font-bold text-amber-300 bg-amber-500/10 px-1 py-0.5 rounded">Super Admin</span>}
                         </div>
                         <div className="text-slate-500">{u.email}</div>
                       </div>
@@ -369,12 +370,14 @@ export default function TeamPage() {
                   {isAdmin && (
                     <td className="px-4 sm:px-6 py-3">
                       <div className="flex items-center justify-end gap-1">
-                        <button onClick={() => setEditUser(u)}
-                          title="Change role" aria-label={`Change role for ${u.name}`}
-                          className="p-1.5 rounded-lg hover:bg-slate-700 text-slate-500 hover:text-white transition-colors">
-                          <Pencil size={12} />
-                        </button>
-                        {u.id !== me?.id && (
+                        {!u.superAdmin && (
+                          <button onClick={() => setEditUser(u)}
+                            title="Change role" aria-label={`Change role for ${u.name}`}
+                            className="p-1.5 rounded-lg hover:bg-slate-700 text-slate-500 hover:text-white transition-colors">
+                            <Pencil size={12} />
+                          </button>
+                        )}
+                        {u.id !== me?.id && !u.superAdmin && (
                           <>
                             <button onClick={() => toggleUserStatus(u)} title={u.active === false ? 'Activate user' : 'Deactivate user'} aria-label={`${u.active === false ? 'Activate' : 'Deactivate'} ${u.name}`}
                               className="p-1.5 rounded-lg hover:bg-orange-500/10 text-slate-500 hover:text-orange-400 transition-colors">
@@ -401,6 +404,7 @@ export default function TeamPage() {
         <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-4 flex items-center gap-2">
           <Shield size={12} /> Role Permissions
         </h3>
+        <p className="text-[11px] text-slate-500 mb-3">The designated Super Admin is the only admin who can verify and approve updates.</p>
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
             <thead>

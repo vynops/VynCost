@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createSession, sessionCookieName } from '@/lib/auth'
 import { findUserByEmail, verifyPassword, touchLastLogin } from '@/lib/user-store'
+import { appendAuditEvent, clientIp } from '@/lib/audit-log.js'
 
 export async function POST(req: NextRequest) {
   const { email, password } = await req.json()
@@ -10,10 +11,12 @@ export async function POST(req: NextRequest) {
 
   const user = findUserByEmail(email)
   if (!user || user.active === false || !verifyPassword(password, user.passwordHash)) {
+    appendAuditEvent({ action: 'login', actor: String(email), outcome: 'failure', ip: clientIp(req.headers) })
     return NextResponse.json({ error: 'Invalid credentials' }, { status: 401 })
   }
 
   touchLastLogin(user.id)
+  appendAuditEvent({ action: 'login', actor: user.email, ip: clientIp(req.headers) })
 
   const mustChangePassword = user.mustChangePassword === true
   const token = await createSession({

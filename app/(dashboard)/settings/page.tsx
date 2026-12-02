@@ -1,11 +1,13 @@
 'use client'
 import useSWR from 'swr'
 import { useState } from 'react'
-import { Plus, Trash2, Pencil, CheckCircle, AlertCircle, Clock, X, Eye, EyeOff, Loader2, Mail, Users, Webhook, Send } from 'lucide-react'
+import { Plus, Trash2, Pencil, CheckCircle, AlertCircle, Clock, X, Eye, EyeOff, Loader2, Mail, Users, Webhook, Send, Cloud, Bell, Brain, Info, Shield, Settings as SettingsIcon } from 'lucide-react'
 import { providerLabel, providerBg } from '@/lib/utils'
 import type { CloudAccount, CloudProvider } from '@/lib/account-store'
 import type { AppSettings } from '@/lib/settings-store'
 import { GROQ_DEFAULT_MODEL, GROQ_RETIRED_MODELS } from '@/lib/copilot-models'
+import AboutSection from '@/components/settings/AboutSection'
+import AuditLogSection from '@/components/settings/AuditLogSection'
 
 const fetcher = (url: string) => fetch(url).then(r => r.json())
 
@@ -202,7 +204,18 @@ const AI_PROVIDERS = [
   { value: 'custom', label: 'Custom / Self-Hosted', keyLabel: 'API Key', placeholder: 'Optional API key', defaultModel: '' },
 ]
 
+const TABS = [
+  { id: 'accounts', label: 'Cloud Accounts', icon: Cloud, adminOnly: false },
+  { id: 'general', label: 'General', icon: SettingsIcon, adminOnly: true },
+  { id: 'notifications', label: 'Notifications', icon: Bell, adminOnly: true },
+  { id: 'ai', label: 'AI Copilot', icon: Brain, adminOnly: true },
+  { id: 'audit', label: 'Audit Log', icon: Shield, adminOnly: true },
+  { id: 'about', label: 'About', icon: Info, adminOnly: true },
+] as const
+type TabId = typeof TABS[number]['id']
+
 export default function SettingsPage() {
+  const [tab, setTab] = useState<TabId>('accounts')
   const [showAddAccount, setShowAddAccount] = useState(false)
   const [editingAccount, setEditingAccount] = useState<Partial<CloudAccount> | null>(null)
   const [savingSettings, setSavingSettings] = useState(false)
@@ -327,11 +340,25 @@ export default function SettingsPage() {
   accounts.forEach(a => { if (a.provider) byProvider[a.provider].push(a) })
 
   const isDemo = accounts.length === 0
+  // Settings API is admin-only; non-admins only see the Cloud Accounts tab.
+  const visibleTabs = TABS.filter(t => !t.adminOnly || settings)
 
   return (
     <div className="space-y-6 max-w-3xl">
+      <div role="tablist" className="flex gap-1 bg-[#111827] border border-slate-800/60 rounded-2xl p-1 overflow-x-auto">
+        {visibleTabs.map(t => {
+          const Icon = t.icon
+          return (
+            <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)} title={t.label}
+              className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium transition-colors flex-shrink-0 ${tab === t.id ? 'bg-orange-500/20 text-orange-400 border border-orange-500/30' : 'text-slate-400 hover:text-slate-200 border border-transparent'}`}>
+              <Icon size={13} /><span className="hidden sm:inline">{t.label}</span>
+            </button>
+          )
+        })}
+      </div>
 
-      {/* Data Source Status — always visible */}
+      {tab === 'accounts' && (<>
+      {/* Data Source Status */}
       <section className={`flex items-start gap-4 px-5 py-4 rounded-2xl border ${
         isDemo
           ? 'bg-blue-500/5 border-blue-500/20'
@@ -426,9 +453,10 @@ export default function SettingsPage() {
           </div>
         )}
       </section>
+      </>)}
 
-      {/* App Settings */}
-      {settings && (
+      {/* General */}
+      {tab === 'general' && settings && (
         <section className="bg-[#111827] border border-slate-800/60 rounded-2xl p-5">
           <h2 className="text-sm font-bold text-white mb-4">General Settings</h2>
           <div className="space-y-4">
@@ -456,11 +484,35 @@ export default function SettingsPage() {
                 <div className="text-[11px] text-slate-600 mt-1">Alert when any service spikes by this %</div>
               </div>
             </div>
-            <div className="space-y-3 border-t border-slate-800 pt-4">
-              <div className="flex items-center gap-2">
-                <Webhook size={14} className="text-orange-400" />
-                <div className="text-xs font-bold text-white">Notification Channels</div>
+            <div className="flex items-center justify-between py-2 border-t border-slate-800">
+              <div>
+                <div className="text-xs font-medium text-white">Waste Auto-Detect</div>
+                <div className="text-[11px] text-slate-500">Auto-scan for idle resources every 24h</div>
               </div>
+              <button onClick={() => setS('wasteAutoDetect', !merged.wasteAutoDetect)}
+                className={`w-10 h-5 rounded-full transition-colors relative ${merged.wasteAutoDetect ? 'bg-orange-500' : 'bg-slate-700'}`}>
+                <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition-all ${merged.wasteAutoDetect ? 'left-5' : 'left-0.5'}`} />
+              </button>
+            </div>
+
+            <button onClick={saveSettings} disabled={savingSettings}
+              className="px-5 py-2 rounded-xl bg-orange-500 hover:bg-orange-400 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-2 transition-colors">
+              {savingSettings ? <Loader2 size={12} className="animate-spin" /> : null}
+              {saved ? '✓ Saved' : 'Save Settings'}
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* Notifications */}
+      {tab === 'notifications' && settings && (
+        <section className="bg-[#111827] border border-slate-800/60 rounded-2xl p-5">
+          <div className="flex items-center gap-2 mb-4">
+            <Webhook size={14} className="text-orange-400" />
+            <h2 className="text-sm font-bold text-white">Notification Channels</h2>
+          </div>
+          <div className="space-y-4">
+            <div className="space-y-3">
               <div>
                 <div className="flex items-center gap-2 mb-1">
                   <label className="text-xs text-slate-400 font-medium">Slack Webhook URL</label>
@@ -540,16 +592,6 @@ export default function SettingsPage() {
               </div>
               {emailTest && <div className={`text-[11px] ${emailTest.ok ? 'text-green-400' : 'text-red-400'}`}>{emailTest.message}</div>}
             </div>
-            <div className="flex items-center justify-between py-2 border-t border-slate-800">
-              <div>
-                <div className="text-xs font-medium text-white">Waste Auto-Detect</div>
-                <div className="text-[11px] text-slate-500">Auto-scan for idle resources every 24h</div>
-              </div>
-              <button onClick={() => setS('wasteAutoDetect', !merged.wasteAutoDetect)}
-                className={`w-10 h-5 rounded-full transition-colors relative ${merged.wasteAutoDetect ? 'bg-orange-500' : 'bg-slate-700'}`}>
-                <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition-all ${merged.wasteAutoDetect ? 'left-5' : 'left-0.5'}`} />
-              </button>
-            </div>
 
             <button onClick={saveSettings} disabled={savingSettings}
               className="px-5 py-2 rounded-xl bg-orange-500 hover:bg-orange-400 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-2 transition-colors">
@@ -561,7 +603,7 @@ export default function SettingsPage() {
       )}
 
       {/* AI Copilot */}
-      {settings && (
+      {tab === 'ai' && settings && (
         <section className="bg-[#111827] border border-slate-800/60 rounded-2xl p-5">
           <div className="flex items-center gap-2 mb-1">
             <span className="text-base">🤖</span>
@@ -684,6 +726,10 @@ export default function SettingsPage() {
           </div>
         </section>
       )}
+
+      {/* About & Updates */}
+      {tab === 'audit' && settings && <AuditLogSection />}
+      {tab === 'about' && settings && <AboutSection />}
 
       {showAddAccount && (
         <AccountFormModal

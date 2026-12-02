@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getAccount, updateAccount, deleteAccount, sanitize } from '@/lib/account-store'
-import { requireRole } from '@/lib/auth-server'
+import { requireRole, getSessionFromRequest } from '@/lib/auth-server'
+import { appendAuditEvent, clientIp } from '@/lib/audit-log.js'
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
@@ -23,6 +24,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   }
   const updated = updateAccount(id, body)
   if (!updated) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  const session = await getSessionFromRequest(req)
+  appendAuditEvent({
+    action: 'account-update', actor: session?.email, target: `${updated.name} (${updated.id})`,
+    ip: clientIp(req.headers), details: { fields: Object.keys(body) },
+  })
   return NextResponse.json(sanitize(updated))
 }
 
@@ -31,8 +37,14 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   if (deny) return deny
 
   const { id } = await params
+  const existing = getAccount(id)
   const ok = deleteAccount(id)
   if (!ok) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  const session = await getSessionFromRequest(_req)
+  appendAuditEvent({
+    action: 'account-delete', actor: session?.email, target: existing ? `${existing.name} (${id})` : id,
+    ip: clientIp(_req.headers), details: existing ? { provider: existing.provider } : undefined,
+  })
   return NextResponse.json({ ok: true })
 }
 

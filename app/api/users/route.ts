@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { requireRole } from '@/lib/auth-server'
+import { requireRole, getSessionFromRequest } from '@/lib/auth-server'
 import { listUsers, createUser } from '@/lib/user-store'
+import { appendAuditEvent, clientIp } from '@/lib/audit-log.js'
 
 // GET /api/users — list all users (admin only)
 export async function GET(req: NextRequest) {
@@ -15,6 +16,9 @@ export async function POST(req: NextRequest) {
   if (deny) return deny
 
   const body = await req.json()
+  if (Object.prototype.hasOwnProperty.call(body, 'superAdmin')) {
+    return NextResponse.json({ error: 'Super-admin designation requires a server operator.' }, { status: 403 })
+  }
   const { email, name, role, password } = body
 
   if (!email || !name || !role || !password) {
@@ -29,6 +33,8 @@ export async function POST(req: NextRequest) {
 
   try {
     const user = createUser({ email, name, role, password })
+    const session = await getSessionFromRequest(req)
+    appendAuditEvent({ action: 'user-create', actor: session?.email, target: user.email, ip: clientIp(req.headers), details: { role } })
     return NextResponse.json(user, { status: 201 })
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : 'Failed to create user'

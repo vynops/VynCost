@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { requireRole } from '@/lib/auth-server'
+import { requireRole, getSessionFromRequest } from '@/lib/auth-server'
 import { loadSettings, saveSettings } from '@/lib/settings-store'
+import { appendAuditEvent, clientIp } from '@/lib/audit-log.js'
 
 export async function GET(req: NextRequest) {
   const deny = await requireRole(req, 'admin')
@@ -26,6 +27,12 @@ export async function POST(req: NextRequest) {
   const provider = body.aiProvider || existing.aiProvider
   if (provider === 'groq' && body.aiApiKey) body.groqApiKey = body.aiApiKey
   const updated = saveSettings(body)
+  const changed = (Object.keys(existing) as (keyof typeof existing)[])
+    .filter(k => JSON.stringify(existing[k]) !== JSON.stringify(updated[k]))
+  if (changed.length) {
+    const session = await getSessionFromRequest(req)
+    appendAuditEvent({ action: 'settings-update', actor: session?.email, ip: clientIp(req.headers), details: { changedKeys: changed } })
+  }
   return NextResponse.json({
     ...updated,
     aiApiKey: updated.aiApiKey ? '***configured***' : '',

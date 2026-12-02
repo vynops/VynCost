@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { verifySession } from '@/lib/auth'
 
-const PUBLIC = ['/login', '/api/auth/login']
+// The update health endpoint authenticates with a per-update token instead of a session.
+const PUBLIC = ['/login', '/api/auth/login', '/api/settings/release/health']
 const PASSWORD_CHANGE_ALLOWED = ['/change-password', '/api/auth/change-password', '/api/auth/logout']
 
 export async function middleware(req: NextRequest) {
